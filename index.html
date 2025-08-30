@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Hydrogen Ecosystem Map - Humble Code Team</title>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <!-- Leaflet CSS & JS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+
+    <!-- MarkerCluster -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster/dist/MarkerCluster.css" />
+    <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster/dist/MarkerCluster.Default.css" />
+    <script src="https://unpkg.com/leaflet.markercluster/dist/leaflet.markercluster.js"></script>
+
+    <!-- Heatmap -->
+    <script src="https://unpkg.com/leaflet.heat/dist/leaflet-heat.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+    <style>
+        body { 
+            margin: 0; 
+            padding: 0; 
+            font-family: 'Poppins', sans-serif; 
+            display: flex; 
+            background: #f4f7fa;
+        }
+        #sidePanel {
+            width: 320px;
+            height: 100vh;
+            overflow: auto;
+            background: linear-gradient(to bottom, #ffffff, #e6f0ff);
+            padding: 20px;
+            border-right: 2px solid #ddd;
+            box-shadow: 3px 0 8px rgba(0,0,0,0.1);
+        }
+        #sidePanel h3 {
+            font-weight: 600;
+            margin-bottom: 10px;
+            color: #1a3d7c;
+        }
+        label { 
+            display: block; 
+            margin: 10px 0; 
+            font-weight: 500;
+            color: #333;
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 10px;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.1);
+            border-radius: 5px;
+            overflow: hidden;
+        }
+        th, td {
+            padding: 8px;
+            text-align: left;
+        }
+        tr:nth-child(even) { background-color: #f2f2f2; }
+        tr:hover { background-color: #d6eaff; }
+        #map {
+            flex: 1;
+            height: 100vh;
+            border-radius: 5px;
+            box-shadow: inset 0 0 10px rgba(0,0,0,0.1);
+        }
+        #legend div {
+            display: flex;
+            align-items: center;
+            margin: 5px 0;
+            font-size: 14px;
+        }
+        #legend span {
+            width: 20px;
+            height: 20px;
+            margin-right: 10px;
+            border: 1px solid #000;
+            display: inline-block;
+            border-radius: 4px;
+        }
+    </style>
+</head>
+<body>
+
+<div id="sidePanel">
+    <h3>Filters</h3>
+    <label>Hydrogen Plants: 
+        <select id="plantFilter">
+            <option value="all">All</option>
+            <option value="Existing">Existing</option>
+            <option value="Planned">Planned</option>
+        </select>
+    </label>
+
+    <label>Renewable Type: 
+        <select id="renewableFilter">
+            <option value="all">All</option>
+            <option value="Solar">Solar</option>
+            <option value="Wind">Wind</option>
+            <option value="Biomass">Biomass</option>
+        </select>
+    </label>
+
+    <label><input type="checkbox" id="showPipelines" checked> Show Pipelines</label>
+    <label><input type="checkbox" id="showDemandCenters" checked> Show Demand Centers</label>
+    <label><input type="checkbox" id="showRegulations" checked> Show Regulatory Zones</label>
+
+    <h3>Top 3 Recommended Sites</h3>
+    <div id="recommendations"></div>
+
+    <h3>Legend</h3>
+    <div id="legend">
+        <div><span style="background:green;"></span>Existing Hydrogen Plant</div>
+        <div><span style="background:blue;"></span>Planned Hydrogen Plant</div>
+        <div><span style="background:orange;"></span>Renewable Zone (Solar/Wind/Biomass)</div>
+        <div><span style="background:yellow;"></span>Regulatory Zone</div>
+        <div><span style="background:red;"></span>Pipeline</div>
+        <div><span style="background:purple;"></span>Demand Center</div>
+    </div>
+
+    <h3>Hydrogen Plants Summary</h3>
+    <canvas id="plantsChart" width="280" height="200"></canvas>
+
+    <h3>Renewable Sources Summary</h3>
+    <canvas id="renewableChart" width="280" height="200"></canvas>
+
+    <h3>Demand Centers Summary</h3>
+    <canvas id="demandChart" width="280" height="200"></canvas>
+</div>
+
+<div id="map"></div>
+
+<script>
+var map = L.map('map').setView([22.0, 78.0], 5);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '&copy; OpenStreetMap contributors'
+}).addTo(map);
+
+var plantsCluster = L.markerClusterGroup();
+var renewableCluster = L.markerClusterGroup();
+var demandCluster = L.markerClusterGroup();
+var regulatoryCluster = L.layerGroup();
+var pipelinesLayer = L.layerGroup();
+var heatLayer;
+
+var plantsChartInstance, renewableChartInstance, demandChartInstance;
+
+var data = {
+  "hydrogenPlants": [
+    {"name": "H2 Plant Gujarat", "type": "Existing", "lat": 22.776, "lon": 72.56, "capacity": 50},
+    {"name": "H2 Plant Maharashtra", "type": "Existing", "lat": 21.145, "lon": 79.088, "capacity": 30},
+    {"name": "Adani Green Hydrogen Hub", "type": "Planned", "lat": 23.5, "lon": 69.5, "capacity": 500},
+    {"name": "Reliance H2 Project", "type": "Planned", "lat": 22.45, "lon": 70.0, "capacity": 1000}
+  ],
+  "renewableZones": [
+    {"type": "Solar", "lat": 27.9, "lon": 73.3, "capacity": 2000},
+    {"type": "Wind", "lat": 8.8, "lon": 78.1, "capacity": 1500},
+    {"type": "Biomass", "lat": 30.9, "lon": 75.8, "capacity": 500},
+    {"type": "Solar", "lat": 24.6, "lon": 84.9, "capacity": 800}
+  ],
+  "demandCenters": [
+    {"name": "Mumbai Industrial Hub", "lat": 19.0, "lon": 72.85},
+    {"name": "Delhi City", "lat": 28.61, "lon": 77.21},
+    {"name": "Chennai Port", "lat": 13.08, "lon": 80.27},
+    {"name": "Kolkata Industrial Zone", "lat": 22.57, "lon": 88.36}
+  ],
+  "regulatoryZones": [
+    {"name": "Gujarat Policy Zone", "lat": 22.5, "lon": 72.5, "radius": 100},
+    {"name": "Maharashtra Policy Zone", "lat": 20.0, "lon": 75.0, "radius": 120},
+    {"name": "Tamil Nadu Policy Zone", "lat": 13.0, "lon": 80.2, "radius": 80}
+  ],
+  "pipelines": [
+    {"name": "Pipeline Gujarat-Maharashtra", "coords": [[22.776,72.56],[22.45,70.0]]},
+    {"name": "Pipeline Maharashtra-Delhi", "coords": [[21.145,79.088],[28.61,77.21]]}
+  ]
+};
+
+function getDistance(lat1, lon1, lat2, lon2) {
+    const R = 6371;
+    const dLat = (lat2 - lat1) * Math.PI / 180;
+    const dLon = (lon2 - lon1) * Math.PI / 180;
+    const a = Math.sin(dLat/2)**2 + Math.cos(lat1*Math.PI/180) * Math.cos(lat2*Math.PI/180) * Math.sin(dLon/2)**2;
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+    return R * c;
+}
+
+function calculateScore(site) {
+    let score = 0;
+    let minRenewableDist = Math.min(...data.renewableZones.map(r => getDistance(site.lat, site.lon, r.lat, r.lon)));
+    score += Math.max(0, 100 - minRenewableDist);
+    let minDemandDist = Math.min(...data.demandCenters.map(d => getDistance(site.lat, site.lon, d.lat, d.lon)));
+    score += Math.max(0, 100 - minDemandDist);
+    return score;
+}
+
+function getTopRecommendations() {
+    const candidates = data.hydrogenPlants.filter(p => p.type === "Planned");
+    candidates.forEach(c => { c.score = calculateScore(c); });
+    candidates.sort((a,b) => b.score - a.score);
+    return candidates.slice(0, 3);
+}
+
+function updateRecommendations() {
+    const topSites = getTopRecommendations();
+    let html = "<table><tr><th>Rank</th><th>Site</th><th>Score</th></tr>";
+    topSites.forEach((site,index) => {
+        html += `<tr><td>${index+1}</td><td>${site.name}</td><td>${site.score.toFixed(1)}</td></tr>`;
+    });
+    html += "</table>";
+    document.getElementById("recommendations").innerHTML = html;
+}
+
+function updateMap() {
+    plantsCluster.clearLayers();
+    renewableCluster.clearLayers();
+    demandCluster.clearLayers();
+    regulatoryCluster.clearLayers();
+    pipelinesLayer.clearLayers();
+    if(heatLayer) map.removeLayer(heatLayer);
+
+    var plantFilter = document.getElementById("plantFilter").value;
+    var renewableFilter = document.getElementById("renewableFilter").value;
+    var showPipelines = document.getElementById("showPipelines").checked;
+    var showDemand = document.getElementById("showDemandCenters").checked;
+    var showRegulations = document.getElementById("showRegulations").checked;
+
+    data.hydrogenPlants.forEach(p => {
+        if(plantFilter === "all" || plantFilter === p.type){
+            var color = p.type === "Existing" ? "green" : "blue";
+            var marker = L.circleMarker([p.lat,p.lon],{color:color,radius:8,fillOpacity:0.7})
+                .bindPopup("<b>"+p.name+"</b><br>Type: "+p.type+"<br>Capacity: "+p.capacity+" TPD");
+            plantsCluster.addLayer(marker);
+        }
+    });
+
+    data.renewableZones.forEach(r => {
+        if(renewableFilter==="all" || renewableFilter===r.type){
+            var marker = L.circleMarker([r.lat,r.lon],{color:"orange",radius:10,fillOpacity:0.6})
+                .bindPopup("<b>"+r.type+"</b><br>Capacity: "+r.capacity+" MW");
+            renewableCluster.addLayer(marker);
+        }
+    });
+
+    if(showDemand){
+        data.demandCenters.forEach(d => {
+            var marker = L.marker([d.lat,d.lon]).bindPopup("<b>"+d.name+"</b>");
+            demandCluster.addLayer(marker);
+        });
+    }
+
+    if(showRegulations){
+        data.regulatoryZones.forEach(r => {
+            var circle = L.circle([r.lat,r.lon],{color:"yellow",radius:r.radius*1000,fillOpacity:0.2})
+                .bindPopup("<b>"+r.name+"</b>");
+            regulatoryCluster.addLayer(circle);
+        });
+    }
+
+    if(showPipelines){
+        data.pipelines.forEach(pl => {
+            L.polyline(pl.coords,{color:"red",weight:3}).bindPopup("<b>"+pl.name+"</b>").addTo(pipelinesLayer);
+        });
+    }
+
+    var heatPoints = data.demandCenters.map(d => [d.lat,d.lon,0.7]);
+    heatLayer = L.heatLayer(heatPoints,{radius:25,blur:15,maxZoom:17}).addTo(map);
+
+    map.addLayer(plantsCluster);
+    map.addLayer(renewableCluster);
+    map.addLayer(demandCluster);
+    map.addLayer(regulatoryCluster);
+    map.addLayer(pipelinesLayer);
+
+    updateRecommendations();
+    updateChartsWithFilters();
+}
+
+// Charts
+function drawCharts() {
+    plantsChartInstance = new Chart(document.getElementById('plantsChart').getContext('2d'), {
+        type: 'pie', data: { labels:['Existing Plants','Planned Plants'], datasets:[{label:'Hydrogen Plants', data:[0,0], backgroundColor:['green','blue']}] },
+        options:{ responsive:true, plugins:{ legend:{ position:'bottom' } } }
+    });
+    renewableChartInstance = new Chart(document.getElementById('renewableChart').getContext('2d'), {
+        type: 'pie', data: { labels:['Solar','Wind','Biomass'], datasets:[{label:'Renewable Sources', data:[0,0,0], backgroundColor:['orange','skyblue','lightgreen']}] },
+        options:{ responsive:true, plugins:{ legend:{ position:'bottom' } } }
+    });
+    demandChartInstance = new Chart(document.getElementById('demandChart').getContext('2d'), {
+        type:'bar', data:{ labels:[], datasets:[{label:'Demand Centers', data:[], backgroundColor:'purple'}] },
+        options:{ responsive:true, plugins:{ legend:{ display:false } } }
+    });
+}
+
+function updateChartsWithFilters() {
+    var plantFilter = document.getElementById("plantFilter").value;
+    var renewableFilter = document.getElementById("renewableFilter").value;
+
+    const filteredPlants = data.hydrogenPlants.filter(p => plantFilter==='all'||plantFilter===p.type);
+    const existingCount = filteredPlants.filter(p => p.type==='Existing').length;
+    const plannedCount = filteredPlants.filter(p => p.type==='Planned').length;
+    plantsChartInstance.data.datasets[0].data = [existingCount, plannedCount];
+    plantsChartInstance.update();
+
+    const filteredRenewables = data.renewableZones.filter(r => renewableFilter==='all'||renewableFilter===r.type);
+    const solarCount = filteredRenewables.filter(r => r.type==='Solar').length;
+    const windCount = filteredRenewables.filter(r => r.type==='Wind').length;
+    const biomassCount = filteredRenewables.filter(r => r.type==='Biomass').length;
+    renewableChartInstance.data.datasets[0].data = [solarCount, windCount, biomassCount];
+    renewableChartInstance.update();
+
+    demandChartInstance.data.labels = data.demandCenters.map(d=>d.name);
+    demandChartInstance.data.datasets[0].data = new Array(data.demandCenters.length).fill(1);
+    demandChartInstance.update();
+}
+
+// Updated Top Recommendations based on Filters
+function getTopRecommendationsFiltered() {
+    const plantFilter = document.getElementById("plantFilter").value;
+    const renewableFilter = document.getElementById("renewableFilter").value;
+
+    // Filter hydrogen plants
+    const filteredPlants = data.hydrogenPlants.filter(p => plantFilter === "all" || plantFilter === p.type);
+
+    // Filter renewable zones
+    const filteredRenewables = data.renewableZones.filter(r => renewableFilter === "all" || renewableFilter === r.type);
+
+    filteredPlants.forEach(plant => {
+        // Calculate score using only filtered renewable zones
+        let minRenewableDist = Math.min(...filteredRenewables.map(r => getDistance(plant.lat, plant.lon, r.lat, r.lon)));
+        let minDemandDist = Math.min(...data.demandCenters.map(d => getDistance(plant.lat, plant.lon, d.lat, d.lon)));
+        plant.score = Math.max(0, 100 - minRenewableDist) + Math.max(0, 100 - minDemandDist);
+    });
+
+    filteredPlants.sort((a,b) => b.score - a.score);
+    return filteredPlants.slice(0, 3);
+}
+
+// Update Recommendations Panel based on Filters
+function updateRecommendations() {
+    const topSites = getTopRecommendationsFiltered();
+    let html = "<table><tr><th>Rank</th><th>Site</th><th>Score</th></tr>";
+    topSites.forEach((site,index) => {
+        html += `<tr><td>${index+1}</td><td>${site.name}</td><td>${site.score.toFixed(1)}</td></tr>`;
+    });
+    html += "</table>";
+    document.getElementById("recommendations").innerHTML = html;
+}
+
+
+// Initial load
+drawCharts();
+updateMap();
+
+// Event Listeners
+["plantFilter","renewableFilter","showPipelines","showDemandCenters","showRegulations"].forEach(id=>{
+    document.getElementById(id).addEventListener("change", updateMap);
+});
+</script>
+
+</body>
+</html>
